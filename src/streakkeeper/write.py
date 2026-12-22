@@ -38,7 +38,8 @@ def _prompt(candidate: Candidate, workdir: Path) -> str:
             "",
             "Rules:",
             "- Describe what the code does and why it exists, using only the code shown.",
-            "- Never invent behaviour you cannot see. No guessing words: likely, probably, suggests, may, might.",
+            "- Never invent behaviour you cannot see."
+            " No guessing words: likely, probably, suggests, may, might.",
             "- State what it does, not what it could be used for.",
             "- Do not begin with 'This function' or repeat the name; start with what it does.",
             "- Plain prose: no markdown, no backticks, no bullet points, no marketing language.",
