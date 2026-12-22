@@ -19,6 +19,9 @@ from . import ollama
 from .scan import Candidate, snippet
 
 SNIPPET_LINES = 30
+# A small local model has a small context window. The scan already orders
+# candidates by a fixed priority, so only the front of that list is ranked.
+MAX_RANKED = 40
 
 
 def top_candidates(
@@ -28,13 +31,14 @@ def top_candidates(
     if len(candidates) <= limit:
         return list(candidates)
 
-    prompt = _prompt(candidates, workdir)
+    pool = candidates[:MAX_RANKED]
+    prompt = _prompt(pool, workdir)
     try:
-        order = _order_from_response(json.loads(ollama.chat(prompt)), len(candidates))
-    except (RuntimeError, ValueError, TypeError):
-        order = list(range(len(candidates)))
+        order = _order_from_response(json.loads(ollama.chat(prompt)), len(pool))
+    except (RuntimeError, ValueError, TypeError, AttributeError):
+        order = list(range(len(pool)))
 
-    return [candidates[i] for i in order[:limit]]
+    return [pool[i] for i in order[:limit]]
 
 
 def _prompt(candidates: list[Candidate], workdir: Path) -> str:
