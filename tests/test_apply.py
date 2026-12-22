@@ -80,6 +80,18 @@ class ReplaceDocstringTest(unittest.TestCase):
         ast.parse(new)
         self.assertTrue(code_unchanged(src, new))
 
+    def test_a_long_docstring_is_wrapped_to_the_line_limit(self) -> None:
+        src = "class A:\n    def m(self):\n        return 1\n"
+        candidate = Candidate("m.py", 2, 3, "method", "m", "missing", None)
+        text = " ".join(["Return one so that callers always get the same small value."] * 3)
+
+        new = replace_docstring(src, candidate, text)
+
+        self.assertTrue(all(len(line) <= 79 for line in new.splitlines()))
+        self.assertTrue(code_unchanged(src, new))
+        method = ast.parse(new).body[0].body[0]
+        self.assertEqual(" ".join(ast.get_docstring(method).split()), text)
+
     def test_module_docstring_is_inserted_before_code(self) -> None:
         src = "x = 1\n"
         candidate = Candidate("m.py", 1, 1, "module", "m", "missing", None)

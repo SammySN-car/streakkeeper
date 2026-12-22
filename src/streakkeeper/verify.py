@@ -12,8 +12,13 @@ If the trees differ, the edit touched code, and the caller must refuse it.
 from __future__ import annotations
 
 import ast
+import textwrap
 
 from .scan import is_fence, section_body_end
+
+# Written docstrings wrap to PEP 8's line length, so the tool never adds a
+# line that the target repository's linter would flag.
+MAX_LINE = 79
 
 _DOC_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 _DEFS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
@@ -73,9 +78,15 @@ def _render(text: str, indent: str) -> str:
         quote = '"""'
 
     lines = text.splitlines() or [""]
-    if len(lines) == 1:
+    if len(lines) == 1 and len(indent) + 2 * len(quote) + len(lines[0]) <= MAX_LINE:
         return f'{indent}{quote}{lines[0]}{quote}\n'
-    body = "".join(f"{indent}{line}\n" if line else "\n" for line in lines)
+    width = max(MAX_LINE - len(indent), 40)
+    wrapped: list[str] = []
+    for line in lines:
+        wrapped.extend(
+            textwrap.wrap(line, width, break_long_words=False, break_on_hyphens=False) or [""]
+        )
+    body = "".join(f"{indent}{line}\n" if line else "\n" for line in wrapped)
     return f"{indent}{quote}\n{body}{indent}{quote}\n"
 
 
