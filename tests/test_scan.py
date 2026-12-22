@@ -12,6 +12,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from streakkeeper.scan import find_candidates, heading_level, snippet  # noqa: E402
 
 
+INTRO = "# Demo\n\nA demo project for tests, long enough to count.\n\n"
+
+
 def write(root: pathlib.Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -244,6 +247,34 @@ class EmptyModuleTest(unittest.TestCase):
             self.assertIn("Usage", names)
             self.assertNotIn("Run", names)
 
+
+    def test_a_short_licence_line_is_never_rewritten(self) -> None:
+        # The nightly run once replaced "MIT. See [LICENSE](LICENSE)." with filler.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "README.md", "# Demo\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n")
+            self.assertNotIn("License", [c.name for c in find_candidates(root)])
+
+    def test_project_fact_headings_are_skipped_even_when_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "README.md", "# Demo\n\n## Licence\n\n## Contributing\n\n## Contact\n\n## Usage\n")
+            names = [c.name for c in find_candidates(root)]
+            self.assertEqual([n for n in names if n != "Demo"], ["Usage"])
+
+    def test_a_short_section_with_a_link_image_or_table_is_kept(self) -> None:
+        bodies = ["See [the docs](docs/).", "![demo](demo.gif)", "| a | b |", "<img src=x>", "https://x.io"]
+        for body in bodies:
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                write(root, "README.md", f"{INTRO}## Usage\n\n{body}\n")
+                self.assertEqual(find_candidates(root), [])
+
+    def test_a_short_plain_section_is_still_found(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "README.md", INTRO + "## Usage\n\nRun it.\n")
+            self.assertEqual([c.name for c in find_candidates(root)], ["Usage"])
 
 class HeadingTest(unittest.TestCase):
     def test_hashes_need_a_space_to_make_a_heading(self) -> None:

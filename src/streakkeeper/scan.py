@@ -46,6 +46,32 @@ THIN_SECTION_CHARS = 40
 
 _FENCES = ("```", "~~~")
 
+# Sections whose content is a fact about the project (its licence, its people,
+# how to reach them) rather than an explanation. A model can only invent these,
+# so they are never proposed, however short they are.
+_PROTECTED_HEADINGS = (
+    "licen",
+    "copyright",
+    "contribut",
+    "code of conduct",
+    "security",
+    "acknowledg",
+    "credit",
+    "author",
+    "maintainer",
+    "citation",
+    "cite",
+    "changelog",
+    "release",
+    "support",
+    "contact",
+    "sponsor",
+    "funding",
+)
+# A short body that links, embeds an image or holds a table is already doing
+# its job: "MIT. See [LICENSE](LICENSE)." is short, not thin.
+_CONTENT_MARKERS = ("](", "<", "http://", "https://", "|")
+
 
 @dataclass(frozen=True)
 class Candidate:
@@ -245,6 +271,19 @@ def section_body_end(lines: list[str], start: int) -> int:
     return len(lines)
 
 
+def _protected(heading: str, section: list[str]) -> bool:
+    """True for a README section a rewrite must never touch.
+
+    Either the heading names a project fact (licence, contributors, contact),
+    or the short body already carries a link, an image, HTML or a table.
+    """
+    title = heading.strip().lstrip("#").strip().lower()
+    if any(word in title for word in _PROTECTED_HEADINGS):
+        return True
+    body = " ".join(line.strip() for line in section)
+    return any(marker in body for marker in _CONTENT_MARKERS)
+
+
 def _readme_candidates(workdir: Path, path: Path) -> list[Candidate]:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -258,6 +297,8 @@ def _readme_candidates(workdir: Path, path: Path) -> list[Candidate]:
     for index, (line_no, _level) in enumerate(found):
         end = found[index + 1][0] if index + 1 < len(found) else len(lines)
         section = lines[line_no + 1 : end]
+        if _protected(lines[line_no], section):
+            continue
         if any(is_fence(line) for line in section):
             # A section that carries a command or an example is left alone:
             # rewriting it would delete the code block.
