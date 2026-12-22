@@ -26,6 +26,10 @@ MAX_OUTPUT_TOKENS = 500
 RETRYABLE = {429, 500, 502, 503, 504}
 
 
+class ReviewUnavailable(RuntimeError):
+    """No reviewer could give a verdict. The night stops; nothing is committed."""
+
+
 def review_model() -> str:
     return (
         os.environ.get("GEMINI_MODEL", DEFAULT_REVIEW_MODEL).strip()
@@ -51,7 +55,7 @@ def check(candidate: Candidate, workdir: Path, text: str) -> tuple[bool, str]:
     """Return whether the text is accurate, and why."""
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("GEMINI_API_KEY is not set; the review gate needs it")
+        raise ReviewUnavailable("GEMINI_API_KEY is not set; the review gate needs it")
     return _parse_review(_ask(_prompt(candidate, workdir, text), key))
 
 
@@ -122,7 +126,7 @@ def _ask(prompt: str, key: str) -> dict:
                     continue
                 if exc.code in RETRYABLE:
                     break
-                raise RuntimeError(f"review API {exc.code}: {detail}") from None
+                raise ReviewUnavailable(f"review API {exc.code}: {detail}") from None
             except (TimeoutError, OSError) as exc:
                 errors.append(f"{model}: unreachable ({exc})")
                 break
@@ -130,7 +134,7 @@ def _ask(prompt: str, key: str) -> dict:
                 errors.append(f"{model}: unusable response ({exc})")
                 break
 
-    raise RuntimeError("no reviewer answered: " + "; ".join(errors))
+    raise ReviewUnavailable("no reviewer answered: " + "; ".join(errors))
 
 
 def _parse_review(payload) -> tuple[bool, str]:
