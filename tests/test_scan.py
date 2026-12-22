@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from streakkeeper.scan import find_candidates, heading_level  # noqa: E402
+from streakkeeper.scan import find_candidates, heading_level, snippet  # noqa: E402
 
 
 def write(root: pathlib.Path, rel: str, text: str) -> None:
@@ -202,6 +202,14 @@ class EmptyModuleTest(unittest.TestCase):
             write(root, "thing.py", "VALUE = 1\n")
             found = [c for c in find_candidates(root) if c.kind == "module"]
             self.assertEqual([c.path for c in found], ["thing.py"])
+
+    def test_a_module_candidate_shows_the_models_more_than_line_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "pkg/__init__.py", "from .a import run\n\n__all__ = ['run']\n")
+            module = next(c for c in find_candidates(root) if c.kind == "module")
+            self.assertEqual(module.end_lineno, 3)
+            self.assertIn("__all__", snippet(root, module, 30))
 
 
     def test_members_of_a_private_class_are_skipped(self) -> None:
