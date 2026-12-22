@@ -36,12 +36,15 @@ SKIP_DIRS = {
     "site-packages",
     ".idea",
     ".vscode",
+    "migrations",
 }
 
 # A docstring shorter than this explains too little to be useful.
 THIN_DOC_CHARS = 40
 # A README section shorter than this is a heading with no substance.
 THIN_SECTION_CHARS = 40
+
+_FENCES = ("```", "~~~")
 
 
 @dataclass(frozen=True)
@@ -57,15 +60,59 @@ class Candidate:
     current_doc: str | None
 
 
+def snippet(workdir: Path, candidate: Candidate, max_lines: int) -> str:
+    """The first `max_lines` lines of the candidate's code, for a model to read."""
+    try:
+        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
+    except (UnicodeDecodeError, OSError):
+        return "(unreadable)"
+    start = max(candidate.lineno - 1, 0)
+    end = min(candidate.end_lineno, start + max_lines)
+    return "\n".join(lines[start:end])
+
+
 def find_candidates(workdir: Path) -> list[Candidate]:
-    """Walk one repository and return every documentation gap it can prove."""
+    """Walk one repository and return every documentation gap it can prove.
+
+    Results come best first by a fixed rule (see priority), so the order is
+    stable from night to night and still sensible when no model is reachable.
+    """
     found: list[Candidate] = []
     for path in sorted(_walk(workdir)):
         if path.suffix == ".py":
             found.extend(_python_candidates(workdir, path))
         elif path.name.lower().startswith("readme") and path.suffix.lower() in {".md", ".markdown"}:
             found.extend(_readme_candidates(workdir, path))
-    return found
+    return sorted(found, key=priority)
+
+
+_KIND_RANK = {"readme-section": 0, "module": 1, "class": 2, "function": 3, "method": 4}
+
+
+def _is_test_path(path: str) -> bool:
+    parts = path.lower().split("/")
+    name = parts[-1]
+    return (
+        any(part in {"test", "tests", "testing"} for part in parts[:-1])
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+        or name == "conftest.py"
+    )
+
+
+def priority(candidate: Candidate) -> tuple:
+    """Sort key: project code before tests, missing before thin, outer before inner.
+
+    Readers gain the most from a README section or a public module-level
+    definition; a test helper or a method deep in a class matters least.
+    """
+    return (
+        _is_test_path(candidate.path),
+        candidate.reason != "missing",
+        _KIND_RANK.get(candidate.kind, len(_KIND_RANK)),
+        candidate.path,
+        candidate.lineno,
+    )
 
 
 def _walk(workdir: Path):
@@ -97,10 +144,13 @@ def _python_candidates(workdir: Path, path: Path) -> list[Candidate]:
     # A file with no statements has nothing to describe. Proposing it invites a
     # docstring invented from the filename, and leaves verify with an empty body.
     if tree.body and _needs_work(module_doc):
-        out.append(Candidate(rel, 1, 1, "module", path.stem, _reason(module_doc), module_doc))
+        # The span covers the whole file, so the models read the start of the
+        # module instead of only its first line.
+        end = max(len(source.splitlines()), 1)
+        out.append(Candidate(rel, 1, end, "module", path.stem, _reason(module_doc), module_doc))
 
     for kind, node in _definitions(tree, "module"):
-        if node.name.startswith("_"):
+        if node.name.startswith("_") or _inline_body(node):
             continue
         doc = ast.get_docstring(node)
         if _needs_work(doc):
@@ -118,6 +168,15 @@ def _python_candidates(workdir: Path, path: Path) -> list[Candidate]:
     return out
 
 
+def _inline_body(node: ast.AST) -> bool:
+    """True for a one-line definition such as `def f(): return 1`.
+
+    There is no line to put a docstring on without rewriting the def line
+    itself, which the code-unchanged check would rightly refuse.
+    """
+    return bool(node.body) and node.body[0].lineno == node.lineno
+
+
 def _definitions(node: ast.AST, parent: str):
     """Yield (kind, node) for definitions that are worth documenting."""
     for child in ast.iter_child_nodes(node):
@@ -127,7 +186,9 @@ def _definitions(node: ast.AST, parent: str):
             continue
         if isinstance(child, ast.ClassDef):
             yield "class", child
-            yield from _definitions(child, "class")
+            # The members of a private class are private too.
+            if not child.name.startswith("_"):
+                yield from _definitions(child, "class")
         elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
             yield ("method" if parent == "class" else "function"), child
             yield from _definitions(child, "function")
@@ -135,28 +196,53 @@ def _definitions(node: ast.AST, parent: str):
             yield from _definitions(child, parent)
 
 
-def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Heading positions, ignoring anything inside a fenced code block.
+def heading_level(line: str) -> int:
+    """The Markdown heading level of a line, or 0 when it is not a heading.
+
+    A heading is one to six hashes followed by a space or the end of the line,
+    so "#hashtag" and "#!/bin/sh" are text, not headings.
+    """
+    stripped = line.strip()
+    level = len(stripped) - len(stripped.lstrip("#"))
+    if not 1 <= level <= 6:
+        return 0
+    if len(stripped) > level and stripped[level] not in " \t":
+        return 0
+    return level
+
+
+def is_fence(line: str) -> bool:
+    return line.strip().startswith(_FENCES)
+
+
+def headings(lines: list[str]) -> list[tuple[int, int]]:
+    """(index, level) of every heading, ignoring anything inside a code fence.
 
     A shell comment such as "# Runs on localhost" is not a heading. Treating
     it as one cuts a section in the wrong place, which makes the section look
     thin and invites a rewrite that would delete the code block.
     """
-    found: list[tuple[int, int, str]] = []
+    found: list[tuple[int, int]] = []
     in_fence = False
     for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
+        if is_fence(line):
             in_fence = not in_fence
             continue
-        if in_fence or not stripped.startswith("#"):
-            continue
-        found.append((index, len(stripped) - len(stripped.lstrip("#")), stripped))
+        if not in_fence and (level := heading_level(line)):
+            found.append((index, level))
     return found
 
 
-def _has_fence(lines: list[str]) -> bool:
-    return any(line.strip().startswith(("```", "~~~")) for line in lines)
+def section_body_end(lines: list[str], start: int) -> int:
+    """Index where the text directly under the heading at `start` stops.
+
+    That is the next heading of any level. A parent section's subsections are
+    not its body: counting them would let a rewrite of the parent delete them.
+    """
+    for index, _ in headings(lines):
+        if index > start:
+            return index
+    return len(lines)
 
 
 def _readme_candidates(workdir: Path, path: Path) -> list[Candidate]:
@@ -166,18 +252,13 @@ def _readme_candidates(workdir: Path, path: Path) -> list[Candidate]:
         return []
 
     rel = path.relative_to(workdir).as_posix()
-    headings = _headings(lines)
+    found = headings(lines)
     out: list[Candidate] = []
 
-    for index, (line_no, level, heading) in enumerate(headings):
-        end = len(lines)
-        for later_no, later_level, _ in headings[index + 1 :]:
-            if later_level <= level:
-                end = later_no
-                break
-
+    for index, (line_no, _level) in enumerate(found):
+        end = found[index + 1][0] if index + 1 < len(found) else len(lines)
         section = lines[line_no + 1 : end]
-        if _has_fence(section):
+        if any(is_fence(line) for line in section):
             # A section that carries a command or an example is left alone:
             # rewriting it would delete the code block.
             continue
@@ -185,7 +266,7 @@ def _readme_candidates(workdir: Path, path: Path) -> list[Candidate]:
         body = [line.strip() for line in section if line.strip()]
         text = " ".join(body)
         if len(text) < THIN_SECTION_CHARS:
-            name = heading.lstrip("#").strip()
+            name = lines[line_no].strip().lstrip("#").strip()
             out.append(
                 Candidate(
                     rel,

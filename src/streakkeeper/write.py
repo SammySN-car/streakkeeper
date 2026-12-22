@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from . import ollama
-from .scan import Candidate
+from .scan import Candidate, snippet
 
 SNIPPET_LINES = 40
 MAX_CHARS = 1200
@@ -20,16 +20,6 @@ MAX_CHARS = 1200
 def draft(candidate: Candidate, workdir: Path) -> str:
     """Return the text the local model wrote for this one place."""
     return _parse_text(ollama.chat(_prompt(candidate, workdir)))
-
-
-def _snippet(workdir: Path, candidate: Candidate) -> str:
-    try:
-        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
-    except (UnicodeDecodeError, OSError):
-        return "(unreadable)"
-    start = max(candidate.lineno - 1, 0)
-    end = min(candidate.end_lineno, start + SNIPPET_LINES)
-    return "\n".join(lines[start:end])
 
 
 def _prompt(candidate: Candidate, workdir: Path) -> str:
@@ -44,11 +34,12 @@ def _prompt(candidate: Candidate, workdir: Path) -> str:
     lines.extend(
         [
             "Code:",
-            _snippet(workdir, candidate),
+            snippet(workdir, candidate, SNIPPET_LINES),
             "",
             "Rules:",
             "- Describe what the code does and why it exists, using only the code shown.",
-            "- Never invent behaviour you cannot see. No guessing words: likely, probably, suggests, may, might.",
+            "- Never invent behaviour you cannot see."
+            " No guessing words: likely, probably, suggests, may, might.",
             "- State what it does, not what it could be used for.",
             "- Do not begin with 'This function' or repeat the name; start with what it does.",
             "- Plain prose: no markdown, no backticks, no bullet points, no marketing language.",

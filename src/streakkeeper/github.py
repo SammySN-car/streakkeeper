@@ -88,7 +88,12 @@ def _request(url: str, payload: dict | None = None):
 
 
 def login() -> str:
-    """Retrieves the GitHub login, prioritizing the GITHUB_LOGIN environment variable if it is configured. If the environment variable is not set, it executes an API request to the user endpoint. The function then returns the login string extracted from the response data."""
+    """
+    Retrieves the GitHub login, prioritizing the GITHUB_LOGIN environment
+    variable if it is configured. If the environment variable is not set, it
+    executes an API request to the user endpoint. The function then returns the
+    login string extracted from the response data.
+    """
     configured = os.environ.get("GITHUB_LOGIN", "").strip()
     if configured:
         return configured
@@ -179,11 +184,17 @@ def owned_repos() -> list[Repo]:
 
 
 def rotated_repos(repos: list[Repo], day) -> list[Repo]:
-    """Start from a different repository each night, without storing state."""
+    """Start from a different repository each night, without storing state.
+
+    The list is sorted by name first. GitHub returns repositories by last push,
+    and every commit this tool makes moves that repository to the front, so
+    rotating over the API order would keep landing on the same few.
+    """
     if not repos:
         return []
-    offset = day.toordinal() % len(repos)
-    return repos[offset:] + repos[:offset]
+    ordered = sorted(repos, key=lambda repo: repo.full_name.lower())
+    offset = day.toordinal() % len(ordered)
+    return ordered[offset:] + ordered[:offset]
 
 
 def _git(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:

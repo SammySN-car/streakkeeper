@@ -16,9 +16,12 @@ import json
 from pathlib import Path
 
 from . import ollama
-from .scan import Candidate
+from .scan import Candidate, snippet
 
 SNIPPET_LINES = 30
+# A small local model has a small context window. The scan already orders
+# candidates by a fixed priority, so only the front of that list is ranked.
+MAX_RANKED = 40
 
 
 def top_candidates(
@@ -28,23 +31,14 @@ def top_candidates(
     if len(candidates) <= limit:
         return list(candidates)
 
-    prompt = _prompt(candidates, workdir)
+    pool = candidates[:MAX_RANKED]
+    prompt = _prompt(pool, workdir)
     try:
-        order = _order_from_response(json.loads(ollama.chat(prompt)), len(candidates))
-    except (RuntimeError, ValueError, TypeError):
-        order = list(range(len(candidates)))
+        order = _order_from_response(json.loads(ollama.chat(prompt)), len(pool))
+    except (RuntimeError, ValueError, TypeError, AttributeError):
+        order = list(range(len(pool)))
 
-    return [candidates[i] for i in order[:limit]]
-
-
-def _snippet(workdir: Path, candidate: Candidate) -> str:
-    try:
-        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
-    except (UnicodeDecodeError, OSError):
-        return "(unreadable)"
-    start = max(candidate.lineno - 1, 0)
-    end = min(candidate.end_lineno, start + SNIPPET_LINES)
-    return "\n".join(lines[start:end])
+    return [pool[i] for i in order[:limit]]
 
 
 def _prompt(candidates: list[Candidate], workdir: Path) -> str:
@@ -63,7 +57,7 @@ def _prompt(candidates: list[Candidate], workdir: Path) -> str:
         if candidate.current_doc:
             parts.append(f"current text: {candidate.current_doc}")
         parts.append("code:")
-        parts.append(_snippet(workdir, candidate))
+        parts.append(snippet(workdir, candidate, SNIPPET_LINES))
         parts.append("")
     return "\n".join(parts)
 

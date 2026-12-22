@@ -5,5 +5,8 @@ __pycache__/
 *.egg-info/
 .env
 .env.*
+!.env.example
 # local draft of the DEV submission post
 DEV_POST_DRAFT.md
+.pytest_cache/
+.ruff_cache/

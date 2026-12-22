@@ -14,3 +14,9 @@ streakkeeper = "streakkeeper.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]

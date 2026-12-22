@@ -12,6 +12,13 @@ If the trees differ, the edit touched code, and the caller must refuse it.
 from __future__ import annotations
 
 import ast
+import textwrap
+
+from .scan import is_fence, section_body_end
+
+# Written docstrings wrap to PEP 8's line length, so the tool never adds a
+# line that the target repository's linter would flag.
+MAX_LINE = 79
 
 _DOC_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 _DEFS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
@@ -71,9 +78,15 @@ def _render(text: str, indent: str) -> str:
         quote = '"""'
 
     lines = text.splitlines() or [""]
-    if len(lines) == 1:
+    if len(lines) == 1 and len(indent) + 2 * len(quote) + len(lines[0]) <= MAX_LINE:
         return f'{indent}{quote}{lines[0]}{quote}\n'
-    body = "".join(f"{indent}{line}\n" if line else "\n" for line in lines)
+    width = max(MAX_LINE - len(indent), 40)
+    wrapped: list[str] = []
+    for line in lines:
+        wrapped.extend(
+            textwrap.wrap(line, width, break_long_words=False, break_on_hyphens=False) or [""]
+        )
+    body = "".join(f"{indent}{line}\n" if line else "\n" for line in wrapped)
     return f"{indent}{quote}\n{body}{indent}{quote}\n"
 
 
@@ -87,6 +100,9 @@ def replace_docstring(old_source: str, candidate, new_text: str) -> str:
     tree = ast.parse(old_source)
     node = _find_node(tree, candidate)
     lines = old_source.splitlines(keepends=True)
+
+    if candidate.kind != "module" and node.body and node.body[0].lineno == node.lineno:
+        raise ValueError(f"{candidate.name} is a one-line definition with no room for a docstring")
 
     if candidate.kind == "module" or not node.body:
         indent = ""
@@ -110,6 +126,7 @@ def replace_docstring(old_source: str, candidate, new_text: str) -> str:
     insert_at = body[0].lineno - 1
     return "".join(lines[:insert_at] + [block] + lines[insert_at:])
 
+
 def apply(old_source: str, candidate, new_text: str) -> str:
     """Write the text into the right kind of place."""
     if candidate.kind == "readme-section":
@@ -117,30 +134,18 @@ def apply(old_source: str, candidate, new_text: str) -> str:
     return replace_docstring(old_source, candidate, new_text)
 
 
-def _section_end(lines: list[str], start: int, level: int) -> int:
-    """Where a Markdown section stops, ignoring headings inside code fences."""
-    in_fence = False
-    for index in range(start + 1, len(lines)):
-        stripped = lines[index].strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            in_fence = not in_fence
-            continue
-        if in_fence or not stripped.startswith("#"):
-            continue
-        if len(stripped) - len(stripped.lstrip("#")) <= level:
-            return index
-    return len(lines)
-
-
 def replace_section(old_source: str, candidate, new_text: str) -> str:
-    """Replace the body under a Markdown heading, keeping the heading."""
+    """Replace the text directly under a Markdown heading.
+
+    The heading and every subsection under it are kept; only the prose
+    between this heading and the next one is rewritten.
+    """
     lines = old_source.splitlines()
     start = candidate.lineno - 1
-    level = len(lines[start]) - len(lines[start].lstrip("#"))
-    end = _section_end(lines, start, level)
+    end = section_body_end(lines, start)
 
     body = lines[start + 1 : end]
-    if any(line.strip().startswith(("```", "~~~")) for line in body):
+    if any(is_fence(line) for line in body):
         raise ValueError("refusing to replace a section that contains a code block")
 
     block = ["", *[line.rstrip() for line in new_text.strip().splitlines()], ""]
