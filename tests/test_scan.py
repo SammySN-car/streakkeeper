@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from streakkeeper.scan import find_candidates  # noqa: E402
+from streakkeeper.scan import find_candidates, heading_level  # noqa: E402
 
 
 def write(root: pathlib.Path, rel: str, text: str) -> None:
@@ -202,6 +202,48 @@ class EmptyModuleTest(unittest.TestCase):
             write(root, "thing.py", "VALUE = 1\n")
             found = [c for c in find_candidates(root) if c.kind == "module"]
             self.assertEqual([c.path for c in found], ["thing.py"])
+
+
+    def test_members_of_a_private_class_are_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "m.py", '"""A module docstring that is long enough to count."""\n'
+                  "class _Hidden:\n    def run(self):\n        return 1\n")
+            self.assertEqual(find_candidates(root), [])
+
+    def test_a_one_line_definition_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "m.py", '"""A module docstring that is long enough to count."""\n'
+                  "def one(): return 1\n")
+            self.assertEqual(find_candidates(root), [])
+
+    def test_project_code_comes_before_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "tests/test_a.py", "def test_a():\n    return 1\n")
+            write(root, "z.py", "def z():\n    return 1\n")
+            paths = [c.path for c in find_candidates(root)]
+            self.assertEqual(paths[0], "z.py")
+            self.assertTrue(paths[-1].startswith("tests/"))
+
+    def test_a_parent_section_is_judged_on_its_own_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "README.md", "# Demo\n\n## Usage\n\n### Run\n\n"
+                  "Start it with the run command and wait for the ready line.\n")
+            names = [c.name for c in find_candidates(root)]
+            self.assertIn("Usage", names)
+            self.assertNotIn("Run", names)
+
+
+class HeadingTest(unittest.TestCase):
+    def test_hashes_need_a_space_to_make_a_heading(self) -> None:
+        self.assertEqual(heading_level("## Install"), 2)
+        self.assertEqual(heading_level("#"), 1)
+        self.assertEqual(heading_level("#hashtag"), 0)
+        self.assertEqual(heading_level("#!/bin/sh"), 0)
+        self.assertEqual(heading_level("####### seven"), 0)
 
 
 if __name__ == "__main__":

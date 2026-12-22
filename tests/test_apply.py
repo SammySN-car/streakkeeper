@@ -9,9 +9,8 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from streakkeeper.scan import Candidate  # noqa: E402
+from streakkeeper.scan import Candidate, section_body_end  # noqa: E402
 from streakkeeper.verify import (  # noqa: E402
-    _section_end,
     apply,
     code_unchanged,
     replace_docstring,
@@ -131,9 +130,6 @@ class ReplaceSectionTest(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class SectionFenceTest(unittest.TestCase):
     def test_replacing_a_section_that_holds_a_code_block_is_refused(self) -> None:
         source = (
@@ -162,7 +158,22 @@ class SectionFenceTest(unittest.TestCase):
             "",
             "Trailing prose.",
         ]
-        self.assertEqual(_section_end(lines, 0, 3), 8)
+        self.assertEqual(section_body_end(lines, 0), 8)
+
+    def test_rewriting_a_parent_keeps_its_subsections(self) -> None:
+        source = "# Demo\n\n## Usage\n\n### Run\n\nStart it.\n"
+        candidate = Candidate("README.md", 3, 4, "readme-section", "Usage", "missing", None)
+
+        new = replace_section(source, candidate, "Two ways to use it.")
+
+        self.assertIn("## Usage\n\nTwo ways to use it.\n\n### Run\n\nStart it.\n", new)
+
+    def test_a_one_line_definition_is_refused(self) -> None:
+        source = "def one(): return 1\n"
+        candidate = Candidate("m.py", 1, 1, "function", "one", "missing", None)
+
+        with self.assertRaises(ValueError):
+            replace_docstring(source, candidate, "Return one.")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import ast
 
+from .scan import is_fence, section_body_end
+
 _DOC_OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 _DEFS = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -88,6 +90,9 @@ def replace_docstring(old_source: str, candidate, new_text: str) -> str:
     node = _find_node(tree, candidate)
     lines = old_source.splitlines(keepends=True)
 
+    if candidate.kind != "module" and node.body and node.body[0].lineno == node.lineno:
+        raise ValueError(f"{candidate.name} is a one-line definition with no room for a docstring")
+
     if candidate.kind == "module" or not node.body:
         indent = ""
     else:
@@ -118,30 +123,18 @@ def apply(old_source: str, candidate, new_text: str) -> str:
     return replace_docstring(old_source, candidate, new_text)
 
 
-def _section_end(lines: list[str], start: int, level: int) -> int:
-    """Where a Markdown section stops, ignoring headings inside code fences."""
-    in_fence = False
-    for index in range(start + 1, len(lines)):
-        stripped = lines[index].strip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            in_fence = not in_fence
-            continue
-        if in_fence or not stripped.startswith("#"):
-            continue
-        if len(stripped) - len(stripped.lstrip("#")) <= level:
-            return index
-    return len(lines)
-
-
 def replace_section(old_source: str, candidate, new_text: str) -> str:
-    """Replace the body under a Markdown heading, keeping the heading."""
+    """Replace the text directly under a Markdown heading.
+
+    The heading and every subsection under it are kept; only the prose
+    between this heading and the next one is rewritten.
+    """
     lines = old_source.splitlines()
     start = candidate.lineno - 1
-    level = len(lines[start]) - len(lines[start].lstrip("#"))
-    end = _section_end(lines, start, level)
+    end = section_body_end(lines, start)
 
     body = lines[start + 1 : end]
-    if any(line.strip().startswith(("```", "~~~")) for line in body):
+    if any(is_fence(line) for line in body):
         raise ValueError("refusing to replace a section that contains a code block")
 
     block = ["", *[line.rstrip() for line in new_text.strip().splitlines()], ""]
