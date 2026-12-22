@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 
 from . import ollama
-from .scan import Candidate
+from .scan import Candidate, snippet
 
 SNIPPET_LINES = 30
 
@@ -37,16 +37,6 @@ def top_candidates(
     return [candidates[i] for i in order[:limit]]
 
 
-def _snippet(workdir: Path, candidate: Candidate) -> str:
-    try:
-        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
-    except (UnicodeDecodeError, OSError):
-        return "(unreadable)"
-    start = max(candidate.lineno - 1, 0)
-    end = min(candidate.end_lineno, start + SNIPPET_LINES)
-    return "\n".join(lines[start:end])
-
-
 def _prompt(candidates: list[Candidate], workdir: Path) -> str:
     parts = [
         "You rank places in a Python repository where documentation is missing or too thin.",
@@ -63,7 +53,7 @@ def _prompt(candidates: list[Candidate], workdir: Path) -> str:
         if candidate.current_doc:
             parts.append(f"current text: {candidate.current_doc}")
         parts.append("code:")
-        parts.append(_snippet(workdir, candidate))
+        parts.append(snippet(workdir, candidate, SNIPPET_LINES))
         parts.append("")
     return "\n".join(parts)
 

@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .scan import Candidate
+from .scan import Candidate, snippet
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 DEFAULT_REVIEW_MODEL = "gemini-3.5-flash"
@@ -55,16 +55,6 @@ def check(candidate: Candidate, workdir: Path, text: str) -> tuple[bool, str]:
     return _parse_review(_ask(_prompt(candidate, workdir, text), key))
 
 
-def _snippet(workdir: Path, candidate: Candidate) -> str:
-    try:
-        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
-    except (UnicodeDecodeError, OSError):
-        return "(unreadable)"
-    start = max(candidate.lineno - 1, 0)
-    end = min(candidate.end_lineno, start + SNIPPET_LINES)
-    return "\n".join(lines[start:end])
-
-
 def _prompt(candidate: Candidate, workdir: Path, text: str) -> str:
     return "\n".join(
         [
@@ -73,7 +63,7 @@ def _prompt(candidate: Candidate, workdir: Path, text: str) -> str:
             "",
             f"Place: {candidate.kind} {candidate.name} in {candidate.path}",
             "Code:",
-            _snippet(workdir, candidate),
+            snippet(workdir, candidate, SNIPPET_LINES),
             "",
             "Current text:",
             candidate.current_doc or "(none)",

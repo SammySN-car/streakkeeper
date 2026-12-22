@@ -110,6 +110,7 @@ def replace_docstring(old_source: str, candidate, new_text: str) -> str:
     insert_at = body[0].lineno - 1
     return "".join(lines[:insert_at] + [block] + lines[insert_at:])
 
+
 def apply(old_source: str, candidate, new_text: str) -> str:
     """Write the text into the right kind of place."""
     if candidate.kind == "readme-section":

@@ -57,6 +57,17 @@ class Candidate:
     current_doc: str | None
 
 
+def snippet(workdir: Path, candidate: Candidate, max_lines: int) -> str:
+    """The first `max_lines` lines of the candidate's code, for a model to read."""
+    try:
+        lines = (workdir / candidate.path).read_text(encoding="utf-8").splitlines()
+    except (UnicodeDecodeError, OSError):
+        return "(unreadable)"
+    start = max(candidate.lineno - 1, 0)
+    end = min(candidate.end_lineno, start + max_lines)
+    return "\n".join(lines[start:end])
+
+
 def find_candidates(workdir: Path) -> list[Candidate]:
     """Walk one repository and return every documentation gap it can prove."""
     found: list[Candidate] = []
